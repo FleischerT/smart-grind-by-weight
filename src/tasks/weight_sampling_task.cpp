@@ -135,12 +135,17 @@ void WeightSamplingTask::task_impl() {
     // Reset performance metrics
     reset_performance_metrics();
     
+    uint32_t last_sample_ms = millis();
     // Main sampling loop
     while (task_running) {
         uint32_t cycle_start_time = millis();
         
         // Core sampling operations (extracted from RealtimeController)
-        sample_and_feed_weight_sensor();
+        if (sample_and_feed_weight_sensor()) last_sample_ms = cycle_start_time;
+        else if (weight_sensor && !weight_sensor->has_hardware_fault() &&
+                 uint32_t(cycle_start_time - last_sample_ms) >= 2000) {
+            weight_sensor->set_hardware_fault(WeightSensor::HardwareFault::NO_DATA);
+        }
         
         // Weight sensor state management (non-blocking operations only)
         if (weight_sensor) {
@@ -248,8 +253,8 @@ bool WeightSamplingTask::initialize_hx711_hardware() {
     return hardware_validation_passed;
 }
 
-void WeightSamplingTask::sample_and_feed_weight_sensor() {
-    if (!weight_sensor) return;
+bool WeightSamplingTask::sample_and_feed_weight_sensor() {
+    if (!weight_sensor) return false;
     
     // Call WeightSensor's Core 0 sampling method - this performs HX711 sampling
     // and feeds data to CircularBufferMath, updating all weight readings
@@ -262,6 +267,7 @@ void WeightSamplingTask::sample_and_feed_weight_sensor() {
         weight_sensor->record_sample_timestamp();
     }
 #endif
+    return sample_taken;
 }
 
 bool WeightSamplingTask::validate_hardware_ready() const {

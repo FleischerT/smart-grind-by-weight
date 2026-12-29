@@ -378,7 +378,7 @@ void UIManager::update_auto_actions() {
     }
 
     auto* sensor = hardware_manager->get_weight_sensor();
-    if (!sensor || !sensor->data_ready() || sensor->is_tare_in_progress()) {
+    if (!sensor || sensor->has_hardware_fault() || !sensor->data_ready() || sensor->is_tare_in_progress()) {
         return;
     }
 

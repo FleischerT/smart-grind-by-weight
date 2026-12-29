@@ -82,7 +82,7 @@ private:
     
     // Hardware management (extracted from RealtimeController)
     bool initialize_hx711_hardware();
-    void sample_and_feed_weight_sensor();
+    bool sample_and_feed_weight_sensor();
     
     // Performance tracking
     void record_timing(uint32_t start_time, uint32_t end_time);

@@ -109,13 +109,10 @@ void GrindController::init(WeightSensor* lc, Grinder* gr, Preferences* prefs) {
 }
 
 void GrindController::start_grind(float target, uint32_t time_ms, GrindMode grind_mode) {
-    target_weight = target;
-    target_time_ms = time_ms;
-    mode = grind_mode;
     LOG_BLE("[%lums CONTROLLER] start_grind() called with target=%.1fg, time=%lums, mode=%s\n",
             millis(), target, (unsigned long)time_ms, grind_mode == GrindMode::TIME ? "TIME" : "WEIGHT");
-    if (!grinder) return;
-    if (mode == GrindMode::WEIGHT) {
+    if (!grinder || is_active()) return;
+    if (grind_mode == GrindMode::WEIGHT) {
         if (!weight_sensor) return;
         if (weight_sensor->has_hardware_fault()) {
             LOG_BLE("ERROR: Cannot start grind - load cell hardware fault detected (%d)\n",
@@ -134,6 +131,9 @@ void GrindController::start_grind(float target, uint32_t time_ms, GrindMode grin
         }
     }
 
+    target_weight = target;
+    target_time_ms = time_ms;
+    mode = grind_mode;
     start_time = millis();
     pulse_attempts = 0;
     timeout_phase = GrindPhase::IDLE; // Initialize timeout phase
@@ -298,6 +298,15 @@ void GrindController::update() {
     loop_data.phase_id = get_current_phase_id();
     loop_data.flow_rate = weight_sensor ? weight_sensor->get_flow_rate() : 0.0f;
     loop_data.weight_delta = loop_data.current_weight - last_logged_weight;
+
+    if (mode == GrindMode::WEIGHT && (!weight_sensor || weight_sensor->has_hardware_fault()) &&
+        phase != GrindPhase::COMPLETED && phase != GrindPhase::TIMEOUT) {
+        timeout_phase = phase;
+        grinder->stop();
+        last_session_result_ = GrindSessionResult::ERROR;
+        set_error_message("Scale unavailable");
+        switch_phase(GrindPhase::TIMEOUT, loop_data);
+    }
 
     if (control_loop_paused_) {
         emit_progress_update(loop_data);
@@ -596,7 +605,7 @@ void GrindController::reset_mechanical_anomaly_count() {
 
 void GrindController::monitor_mechanical_instability(const GrindLoopData& loop_data) {
     // Only monitor during active grinding with motor running
-    bool grinding_active = grinder && grinder->is_grinding();
+    bool grinding_active = mode == GrindMode::WEIGHT && grinder && grinder->is_grinding();
     if (!grinding_active) {
         mechanical_monitor_initialized_ = false;
         return;
@@ -620,7 +629,8 @@ void GrindController::monitor_mechanical_instability(const GrindLoopData& loop_d
 }
 
 void GrindController::final_measurement(const GrindLoopData& loop_data) {
-    final_weight = weight_sensor->get_weight_high_latency();
+    final_weight = weight_sensor && !weight_sensor->has_hardware_fault()
+                       ? weight_sensor->get_weight_high_latency() : 0.0f;
 
     if (mode == GrindMode::WEIGHT && target_weight >= 1.0f && final_weight < NO_WEIGHT_DELIVERED_THRESHOLD_G) {
         timeout_phase = GrindPhase::FINAL_SETTLING;
